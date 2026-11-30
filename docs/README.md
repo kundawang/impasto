@@ -25,7 +25,7 @@ be used on its own.
 | [blend](blend.md)       | The 16 blend modes, what each is for, the compositing formula                |
 | [mask](mask.md)         | Raster, vector, procedural, and combined coverage                            |
 | [path](path.md)         | Bezier construction, fill rules, anti-aliasing, stroking, dashes             |
-| [gradient](gradient.md) | The five geometries, stops, opacity, spread modes                            |
+| [gradient](gradient.md) | The six geometries, stops, opacity, spread modes                            |
 | [blur](blur.md)         | The three-box Gaussian approximation, sigma vs radius                        |
 | [effects](effects.md)   | The eight layer styles, their parameters, stacking order                     |
 | [canvas](canvas.md)     | Documents, layers, groups, clipping, rendering                               |

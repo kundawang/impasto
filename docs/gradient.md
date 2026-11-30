@@ -1,6 +1,6 @@
 # gradient
 
-`gradient` generates five gradient geometries with multi-stop color and
+`gradient` generates six gradient geometries with multi-stop color and
 independent per-stop opacity. A `Gradient` satisfies `path.Paint`, so it can
 fill a shape directly, and it can fill a whole buffer as a color field for
 overlay effects.
@@ -71,7 +71,7 @@ Interpolation happens at float32 precision, so gradients carry no banding of
 their own. Dithering is applied once, at
 [final quantization](raster.md#why-the-8-bit-path-dithers).
 
-## The five geometries
+## The six geometries
 
 `p0` and `p1` mean different things per kind.
 
@@ -91,6 +91,49 @@ rotated 45 degrees.
 
 Degenerate geometry (`p0 == p1`) samples at parameter 0 everywhere rather than
 dividing by zero, so it yields a flat fill of the first stop.
+
+### Elliptical
+
+The sixth kind, `Elliptical`, does not fit the `p0`/`p1` shape and has its own
+constructor:
+
+```go
+g := gradient.NewElliptical(spread Spread, center path.Point,
+    rx, ry, rotation float32, focus path.Point, stops []Stop) *Gradient
+```
+
+It is a radial gradient on an ellipse: `rx` and `ry` are the semi-axis
+lengths, `rotation` is in radians (clockwise on screen, y grows downward), and
+`focus` is the point the gradient radiates from. The parameter is 0 at the
+focus and 1 where the ray from the focus through the pixel meets the ellipse
+boundary, so the start stop sits at the focus and the end stop on the
+boundary. This is the geometry for a light source that sits off to one side of
+an elliptical glow: contours are ellipses sharing the focus, not concentric
+rings.
+
+```go
+// A glow centered on (100, 60), 40 wide and 20 tall, lit from 15px right of
+// center, fading to transparent
+g := gradient.NewElliptical(gradient.Pad,
+    path.Point{X: 100, Y: 60}, 40, 20, 0,
+    path.Point{X: 115, Y: 60},
+    []gradient.Stop{
+        {Pos: 0, Color: color.White, Opacity: 1},
+        {Pos: 1, Color: color.White, Opacity: 0},
+    })
+```
+
+Edge cases, all deliberate:
+
+- **Focus outside the ellipse** is clamped to the boundary, along the ray from
+  the center through it.
+- **Degenerate semi-axes** (`rx` or `ry` <= 0) sample at parameter 0
+  everywhere, a flat fill of the first stop.
+- **`rx == ry` with the focus at the center** matches `Radial` pixel for
+  pixel, so the old concentric entry point is unaffected.
+
+Stops, opacity, and `Pad`/`Repeat`/`Reflect` behave exactly as for the other
+kinds.
 
 ## Spread
 

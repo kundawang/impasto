@@ -27,5 +27,11 @@ func FuzzGradient(f *testing.F) {
 		for _, xy := range [][2]int{{0, 0}, {5, 5}, {-3, 7}, {1000, 1000}} {
 			g.ColorAt(xy[0], xy[1])
 		}
+		// The elliptical geometry adds a focus and semi-axes to break
+		ge := NewElliptical(Spread(int(kind)%3), path.Point{X: x0, Y: y0},
+			x1, y1, x0-y0, path.Point{X: x1, Y: y1}, stops)
+		for _, xy := range [][2]int{{0, 0}, {5, 5}, {-3, 7}, {1000, 1000}} {
+			ge.ColorAt(xy[0], xy[1])
+		}
 	})
 }

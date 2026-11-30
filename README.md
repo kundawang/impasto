@@ -114,7 +114,7 @@ the obvious thing might be the wrong thing.
 | [blend](docs/blend.md)       | The 16 modes, what each is for, the compositing formula  |
 | [mask](docs/mask.md)         | Raster, vector, procedural, and combined coverage        |
 | [path](docs/path.md)         | Bezier construction, fill rules, anti-aliasing, stroking |
-| [gradient](docs/gradient.md) | The five geometries, stops, opacity, spread modes        |
+| [gradient](docs/gradient.md) | The six geometries, stops, opacity, spread modes        |
 | [blur](docs/blur.md)         | The three-box Gaussian approximation, sigma vs radius    |
 | [effects](docs/effects.md)   | The eight layer styles, their parameters, stacking order |
 | [canvas](docs/canvas.md)     | Documents, layers, groups, clipping, rendering           |
