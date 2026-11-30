@@ -160,8 +160,9 @@ channel, across a grid that includes the discontinuity points. Path coverage is
 validated by area conservation and exact partial-pixel coverage. Golden-image
 regression runs over a full document, regenerated with `go test ./canvas -update`.
 
-Fuzzing covers the path rasterizer, stroker, and gradient sampling, which is
-where untrusted or degenerate input first reaches numeric code:
+Fuzzing covers the path rasterizer, stroker, arc builder, and gradient
+sampling, which is where untrusted or degenerate input first reaches numeric
+code:
 
 ```
 go test ./path -fuzz=FuzzRasterize

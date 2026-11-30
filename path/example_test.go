@@ -94,6 +94,35 @@ func ExampleStrokePath() {
 	// Output: on the edge 1.00, in the middle 0.00
 }
 
+// ArcTo draws an elliptical arc from the current point to an endpoint, using
+// the SVG radius, rotation, and flag description. Here a quarter of the unit
+// circle is scaled up and then filled as a closed segment
+func ExamplePath_ArcTo() {
+	const cx, cy, r = 50, 50, 30
+
+	// A quarter arc from the right of the circle down to the bottom, closed by
+	// the two radii into a filled wedge
+	wedge := path.New().MoveTo(cx, cy).
+		LineTo(cx+r, cy).
+		ArcTo(r, r, 0, false, true, cx, cy+r).
+		Close()
+
+	minX, minY, maxX, maxY := wedge.Bounds()
+	fmt.Printf("wedge bounds: (%.0f,%.0f)-(%.0f,%.0f)\n", minX, minY, maxX, maxY)
+	// Output: wedge bounds: (50,50)-(80,80)
+}
+
+// The two flags select one of four arcs between the same endpoints. Here they
+// pick the large sweep, which wraps around the far side of the circle
+func ExamplePath_ArcTo_flags() {
+	p := path.New().MoveTo(1, 0).
+		ArcTo(1, 1, 0, true, true, 0, 1)
+
+	minX, minY, maxX, maxY := p.Bounds()
+	fmt.Printf("large sweep bounds: (%.0f,%.0f)-(%.0f,%.0f)\n", minX, minY, maxX, maxY)
+	// Output: large sweep bounds: (0,0)-(2,2)
+}
+
 // FlatColorSRGB decodes a standard library color into the linear working space.
 // Building a FlatColor by hand instead skips the decode, so its components are
 // already linear

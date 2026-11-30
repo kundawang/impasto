@@ -30,6 +30,7 @@ p := path.New().
 | `Close()`                           | Connects back to the subpath start |
 | `Rect(x0, y0, x1, y1)`              | A closed rectangle                 |
 | `Ellipse(cx, cy, rx, ry)`           | A closed ellipse, four cubics      |
+| `ArcTo(rx, ry, rot, large, sweep, x, y)` | An elliptical arc to (x, y)   |
 
 A path holds any number of subpaths; each `MoveTo` starts another. Calling a
 segment builder before any `MoveTo` implies one, so a path never starts in an
@@ -47,6 +48,57 @@ empty := p.Empty()
 outside the curve they describe, so this is a conservative outer bound, not a
 tight one. It is correct for allocation and culling, and wrong for anything that
 needs the true extent.
+
+## Elliptical arcs
+
+`ArcTo` connects the current point to `(x, y)` along an elliptical arc,
+described the way SVG's `A` command describes one:
+
+```go
+// Quarter of the unit circle centered at the origin, from (1,0) to (0,1)
+p := path.New().MoveTo(1, 0).
+    ArcTo(1, 1, 0, false, true, 0, 1)
+```
+
+The parameters are:
+
+| Parameter           | Meaning                                                       |
+| ------------------- | ------------------------------------------------------------- |
+| `rx`, `ry`          | Semi-axis lengths, along the ellipse's own axes               |
+| `rotation`          | Angle of the x axis, in radians, clockwise on screen          |
+| `largeArc`          | Take the long way round (>180°) rather than the short one     |
+| `sweep`             | Sweep in the positive-angle direction (clockwise on screen)   |
+| `x`, `y`            | The endpoint                                                  |
+
+Two endpoints and a radius leave two candidate ellipses and two arcs on each;
+the two flags pick between the four, matching SVG exactly. The arc lands exactly
+on `(x, y)`, and the path between the endpoints is stored as cubic beziers, at
+most one per quarter turn, so the result is an ordinary path word for word: it
+fills, strokes, and rasterizes the same way a hand-built `CubicTo` chain does.
+
+Radii too small to reach between the endpoints are scaled up by the same factor
+in both axes, as SVG specifies. This changes the ellipse, never the endpoints.
+
+Degenerate input stays well defined rather than producing NaN geometry:
+
+- A zero radius draws a straight line, as SVG specifies.
+- An endpoint equal to the current point adds nothing.
+- A non-finite endpoint adds nothing; a non-finite radius or rotation draws a
+  straight line.
+- Coordinates or radii past a million pixels draw a straight line. That is far
+  outside any raster, and the guard keeps extreme values from overflowing the
+  flattening arithmetic.
+
+```go
+// A full circle from two half-circle arcs, radius 40 about (100, 100)
+p := path.New().MoveTo(140, 100).
+    ArcTo(40, 40, 0, true, true, 60, 100).
+    ArcTo(40, 40, 0, true, true, 140, 100)
+```
+
+This is the entry point for callers that already have endpoint-style arcs, an
+SVG `d` string, or a corner rounded by a fixed radius; there is no need to
+hand-split the sweep into control points.
 
 ## Fill rules
 

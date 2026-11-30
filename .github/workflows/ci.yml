@@ -79,5 +79,8 @@ jobs:
       - name: Fuzz path stroker
         run: go test ./path/ -run='^$' -fuzz=FuzzStroke -fuzztime=30s
 
+      - name: Fuzz path arc builder
+        run: go test ./path/ -run='^$' -fuzz=FuzzArcTo -fuzztime=30s
+
       - name: Fuzz gradient
         run: go test ./gradient/ -run='^$' -fuzz=FuzzGradient -fuzztime=30s

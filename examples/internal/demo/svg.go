@@ -2,6 +2,7 @@ package demo
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 
 	"github.com/odevine/impasto/path"
@@ -12,8 +13,7 @@ import (
 // the origin at the top left with y growing downward, so no flip is needed.
 //
 // It covers every command a font-to-SVG export emits: move, line, horizontal,
-// vertical, cubic, quadratic, their smooth forms, and close. Elliptical arcs
-// are rejected rather than approximated
+// vertical, cubic, quadratic, elliptical arc, their smooth forms, and close.
 func SVGPath(d string, scale, tx, ty float32) (*path.Path, error) {
 	l := &svgLexer{s: d}
 	p := path.New()
@@ -136,7 +136,29 @@ func SVGPath(d string, scale, tx, ty float32) (*path.Path, error) {
 			curX, curY = startX, startY
 
 		case 'A':
-			return nil, fmt.Errorf("svg path: elliptical arcs are not supported")
+			// Elliptical arc: rx ry x-axis-rotation large-arc-flag sweep-flag x y.
+			// SVG measures the rotation in degrees and our builder in radians;
+			// the radii scale with the user-unit to pixel transform.
+			nums, err := l.numbers(3)
+			if err != nil {
+				return nil, err
+			}
+			rx, ry, rot := nums[0], nums[1], nums[2]
+			largeArc, err := l.flag()
+			if err != nil {
+				return nil, err
+			}
+			sweep, err := l.flag()
+			if err != nil {
+				return nil, err
+			}
+			x, y, err := l.pair()
+			if err != nil {
+				return nil, err
+			}
+			curX, curY = ox+x, oy+y
+			p.ArcTo(rx*absScale(scale), ry*absScale(scale),
+				rot*float32(math.Pi)/180, largeArc, sweep, px(curX), py(curY))
 
 		default:
 			return nil, fmt.Errorf("svg path: unknown command %q", string(cmd))
@@ -228,6 +250,47 @@ func (l *svgLexer) pair() (a, b float32, err error) {
 	}
 	b, err = l.number()
 	return
+}
+
+// numbers scans n numbers in a row, for commands like the arc's three radii
+func (l *svgLexer) numbers(n int) ([]float32, error) {
+	out := make([]float32, n)
+	for i := range out {
+		v, err := l.number()
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+// flag reads an SVG arc flag, which is a single "0" or "1" and may be run
+// together with the next number ("1 0" or "10"). Separators between flags are
+// optional, so a lone digit is consumed as itself.
+func (l *svgLexer) flag() (bool, error) {
+	l.skipSep()
+	if l.done() {
+		return false, fmt.Errorf("svg path: expected an arc flag")
+	}
+	switch l.s[l.i] {
+	case '0':
+		l.i++
+		return false, nil
+	case '1':
+		l.i++
+		return true, nil
+	}
+	return false, fmt.Errorf("svg path: arc flag must be 0 or 1 at offset %d", l.i)
+}
+
+// absScale returns the magnitude of scale, used for radii where the sign of a
+// coordinate transform does not apply
+func absScale(s float32) float32 {
+	if s < 0 {
+		return -s
+	}
+	return s
 }
 
 func (l *svgLexer) quad() (a, b, c, d float32, err error) {
