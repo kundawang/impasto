@@ -231,6 +231,12 @@ Both are separable min/max box filters, horizontal then vertical. They pad with
 dilating grows into transparent. This is the opposite of the clamping
 [`blur`](blur.md#edges) uses, and it is correct for each case.
 
+The filters use a van Herk/Gil-Werman pass, which touches each pixel a constant
+number of times no matter how wide the window is, so a large `Choke` or `Spread`
+costs the same as a small one. Each row band reuses one window-sized scratch
+line, so the extra memory is bounded by the worker count times the window
+width, not by the canvas.
+
 Radii round to whole pixels.
 
 ## Cost
