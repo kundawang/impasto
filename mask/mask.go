@@ -3,7 +3,8 @@
 // shows through, as a value in [0,1]. Raster masks read that from a grayscale
 // buffer, vector masks rasterize a path to the same thing (see vector.go), and
 // clip-to-below is handled by canvas because it is a compositing-order rule
-// rather than a mask. Multiple masks on one layer multiply together.
+// rather than a mask. Multiple masks on one layer multiply together; Bool
+// combines them with union, intersection, difference, or XOR instead.
 package mask
 
 import (
