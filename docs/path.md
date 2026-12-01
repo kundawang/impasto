@@ -206,11 +206,19 @@ Dash:       []float32{12, 6}  // 12 on, 6 off
 DashOffset: 3                 // start 3 units into the pattern
 ```
 
-The pattern alternates on and off, cycling. `DashOffset` shifts the start, which
-is how you animate a marching-ants effect without rebuilding the path.
+The pattern alternates on and off, cycling. The phase advances by arc length
+along the whole subpath, so a closed contour is dashed as one continuous loop
+rather than restarting at every vertex.
+
+`DashOffset` shifts the start, which is how you animate a marching-ants effect
+without rebuilding the path. It is folded by the pattern's period, so a negative
+offset matches the equivalent positive phase and offsets larger than one period
+behave the same as their remainder.
 
 Dashing a closed subpath turns it into a sequence of open runs, so each dash gets
-its own caps.
+its own caps. The exception is a dash that straddles the start of the loop: its
+tail and head are joined across the seam, so the start point becomes an ordinary
+corner rather than a pair of caps.
 
 ## Gotchas
 

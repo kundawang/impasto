@@ -1,6 +1,9 @@
 package path
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 // Cap selects how open subpath ends are terminated
 type Cap int
@@ -65,79 +68,315 @@ type run struct {
 }
 
 // dashRuns splits a polyline into dashed runs, or returns it whole when no dash
-// pattern is set. A closed loop becomes open runs once dashed
+// pattern is set. The pattern is measured in arclength along the whole polyline,
+// so a closed contour is dashed as one continuous loop rather than restarting at
+// every edge. When a dash crosses the start of a closed loop its two pieces are
+// returned as one run, which strokeRun then joins at the seam instead of capping
+// twice.
 func dashRuns(pl polyline, style StrokeStyle) []run {
 	if len(style.Dash) == 0 {
 		return []run{{pts: pl.pts, closed: pl.closed}}
 	}
-	pts := pl.pts
-	if pl.closed && (pts[0] != pts[len(pts)-1]) {
-		pts = append(append([]Point{}, pts...), pts[0])
-	}
-	pattern := style.Dash
-	total := float32(0)
-	for _, d := range pattern {
-		total += d
-	}
+	pattern, total := sanitizeDash(style.Dash)
 	if total <= 0 {
+		// Nothing positive to dash with, so the outline is solid
 		return []run{{pts: pl.pts, closed: pl.closed}}
 	}
 
-	// Locate the starting dash index and remaining length from the offset
+	pts := pl.pts
+	closed := pl.closed
+	// Add the start as an explicit final vertex so the implicit closing edge is
+	// walked like any other and the phase spans the full perimeter
+	if closed && (pts[0] != pts[len(pts)-1]) {
+		pts = append(append([]Point{}, pts...), pts[0])
+	}
+	cum := cumulativeLengths(pts)
+	length := cum[len(cum)-1]
+	if !(length > 0) || math.IsInf(length, 0) {
+		// Degenerate or non-finite geometry, fall back to an undashed run
+		return []run{{pts: pts, closed: closed}}
+	}
+
+	spans, ok := dashSpans(pattern, total, style.DashOffset, length)
+	if !ok {
+		// The pattern would place an absurd number of dashes; draw solid
+		return []run{{pts: pts, closed: closed}}
+	}
+	spans = coalesceSpans(spans)
+	if len(spans) == 0 {
+		return nil
+	}
+
+	if closed {
+		firstAtSeam := spans[0].start <= 0
+		lastAtSeam := spans[len(spans)-1].end >= length
+		if firstAtSeam && lastAtSeam {
+			if len(spans) == 1 {
+				// The whole loop is on, so it stays closed and needs no caps
+				loop := spanPolyline(pts, cum, 0, length)
+				if len(loop) >= 2 && loop[0] == loop[len(loop)-1] {
+					loop = loop[:len(loop)-1]
+				}
+				if len(loop) >= 2 {
+					return []run{{pts: loop, closed: true}}
+				}
+				return nil
+			}
+			// The dash at the end and the dash at the start are physically
+			// adjacent across the seam, so stitch them into one run. The seam
+			// becomes an interior vertex and is joined, not capped.
+			tail := spanPolyline(pts, cum, spans[len(spans)-1].start, length)
+			head := spanPolyline(pts, cum, 0, spans[0].end)
+			runs := make([]run, 0, len(spans)-1)
+			if len(tail) > 0 && len(head) > 0 {
+				runs = append(runs, run{pts: dedup(append(tail, head[1:]...))})
+			}
+			for _, sp := range spans[1 : len(spans)-1] {
+				if poly := spanPolyline(pts, cum, sp.start, sp.end); len(poly) >= 2 {
+					runs = append(runs, run{pts: poly})
+				}
+			}
+			return runs
+		}
+	}
+
+	runs := make([]run, 0, len(spans))
+	for _, sp := range spans {
+		poly := spanPolyline(pts, cum, sp.start, sp.end)
+		if len(poly) >= 2 {
+			runs = append(runs, run{pts: poly})
+		}
+	}
+	return runs
+}
+
+// dashSpan is one on-interval of a dash pattern, measured in arclength from the
+// start of the polyline
+type dashSpan struct {
+	start, end float64
+}
+
+// maxDashSteps bounds how much work a single subpath's dash walk may do. A path
+// whose length dwarfs the pattern period, such as one spanning 1e30 units with a
+// two-unit dash, would otherwise need an unbounded number of steps and intervals.
+// One million entries is far beyond any pattern that renders distinctly, so past
+// it the caller draws the outline solid instead of dashing.
+const maxDashSteps = 1 << 20
+
+// dashSpans walks the dash pattern along [0, length] and returns its on-intervals
+// in order. It reports false if the pattern would demand more than maxDashSteps
+// steps or on-intervals. Zero-length entries are skipped without breaking on/off
+// parity, but each skip still counts against the step budget so a pattern made
+// mostly of zeros cannot be walked forever.
+func dashSpans(pattern []float32, total float64, offset float32, length float64) ([]dashSpan, bool) {
+	di, rem := dashPhase(pattern, total, offset)
+	on := di%2 == 0
+	steps := 0
+
+	// nextEntry advances to the following entry with positive length. It always
+	// terminates because the pattern total is positive, but it may visit several
+	// zero-length entries first; steps bounds that across the whole walk.
+	nextEntry := func() bool {
+		for {
+			di = (di + 1) % len(pattern)
+			rem = float64(pattern[di])
+			steps++
+			if steps > maxDashSteps {
+				return false
+			}
+			if rem > 0 {
+				return true
+			}
+		}
+	}
+
+	var spans []dashSpan
+	start := 0.0
+	d := 0.0
+	for d < length {
+		step := rem
+		if rest := length - d; rest < step {
+			step = rest
+		}
+		// A step that does not advance d means d is within one ulp of length,
+		// where a longer dash cannot be distinguished. Finish the path here
+		// instead of spinning.
+		if d+step <= d {
+			d = length
+			break
+		}
+		d += step
+		rem -= step
+		if rem > 0 {
+			// Still inside this entry, the interval (if any) stays open
+			continue
+		}
+
+		// Reached this entry's end at d
+		if on {
+			spans = append(spans, dashSpan{start: start, end: d})
+			if len(spans) > maxDashSteps {
+				return nil, false
+			}
+		}
+		if !nextEntry() {
+			return nil, false
+		}
+		on = di%2 == 0
+		if on {
+			start = d
+		}
+	}
+	if on && length > start {
+		spans = append(spans, dashSpan{start: start, end: length})
+		if len(spans) > maxDashSteps {
+			return nil, false
+		}
+	}
+	return spans, true
+}
+
+// coalesceSpans merges on-intervals that touch, which happens when a zero-length
+// off entry puts two dashes back to back, so they render as one continuous run
+func coalesceSpans(spans []dashSpan) []dashSpan {
+	if len(spans) < 2 {
+		return spans
+	}
+	out := spans[:1]
+	for _, sp := range spans[1:] {
+		last := &out[len(out)-1]
+		if sp.start <= last.end {
+			if sp.end > last.end {
+				last.end = sp.end
+			}
+			continue
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
+// cumulativeLengths returns the arclength at each vertex, with zero for the first
+// point. Non-finite segment lengths are treated as zero so later points still map
+// to a usable position.
+func cumulativeLengths(pts []Point) []float64 {
+	cum := make([]float64, len(pts))
+	for i := 1; i < len(pts); i++ {
+		d := math.Hypot(float64(pts[i].X)-float64(pts[i-1].X), float64(pts[i].Y)-float64(pts[i-1].Y))
+		if math.IsNaN(d) || math.IsInf(d, 0) {
+			d = 0
+		}
+		cum[i] = cum[i-1] + d
+	}
+	return cum
+}
+
+// pointAt returns the point at arclength s along the polyline
+func pointAt(pts []Point, cum []float64, s float64) Point {
+	n := len(pts)
+	if n == 0 {
+		return Point{}
+	}
+	if s <= 0 {
+		return pts[0]
+	}
+	if s >= cum[n-1] {
+		return pts[n-1]
+	}
+	i := sort.Search(n, func(i int) bool { return cum[i] >= s })
+	if i <= 0 {
+		return pts[0]
+	}
+	if i >= n {
+		return pts[n-1]
+	}
+	if cum[i] == s {
+		return pts[i]
+	}
+	seg := cum[i] - cum[i-1]
+	if !(seg > 0) {
+		return pts[i]
+	}
+	t := (s - cum[i-1]) / seg
+	a, b := pts[i-1], pts[i]
+	return Point{
+		X: a.X + float32(t*(float64(b.X)-float64(a.X))),
+		Y: a.Y + float32(t*(float64(b.Y)-float64(a.Y))),
+	}
+}
+
+// spanPolyline returns the polyline covering the arclength interval [s, e],
+// including every original vertex strictly inside it
+func spanPolyline(pts []Point, cum []float64, s, e float64) []Point {
+	if e <= s || len(pts) < 2 {
+		return nil
+	}
+	out := make([]Point, 0, 8)
+	out = append(out, pointAt(pts, cum, s))
+	lo := sort.Search(len(cum), func(i int) bool { return cum[i] > s })
+	hi := sort.Search(len(cum), func(i int) bool { return cum[i] >= e })
+	for i := lo; i < hi && i < len(pts); i++ {
+		out = append(out, pts[i])
+	}
+	out = append(out, pointAt(pts, cum, e))
+	return dedup(out)
+}
+
+// sanitizeDash copies a dash pattern into finite, non-negative lengths. Invalid
+// entries become zero-length, which draws nothing but preserves the on/off parity
+// of the entries around them. The total is accumulated in float64 so a large
+// pattern does not overflow into a meaningless phase; a non-positive total means
+// the pattern reduces to a solid stroke.
+func sanitizeDash(dash []float32) ([]float32, float64) {
+	pattern := make([]float32, len(dash))
+	var total float64
+	for i, d := range dash {
+		v := float64(d)
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			v = 0
+		}
+		pattern[i] = float32(v)
+		total += v
+	}
+	if math.IsNaN(total) || math.IsInf(total, 0) || total <= 0 {
+		return pattern, 0
+	}
+	return pattern, total
+}
+
+// dashPhase folds the offset into [0, total) and returns the entry it lands in
+// along with that entry's remaining length. Folding by the pattern period makes a
+// negative offset exactly equivalent to its positive complement, and an offset
+// past the pattern costs a single pass. Consuming the offset's partial length is
+// what makes an offset inside a dash cut it short instead of restarting it.
+func dashPhase(pattern []float32, total float64, offset float32) (int, float64) {
+	off := float64(offset)
+	if math.IsNaN(off) || math.IsInf(off, 0) {
+		off = 0
+	}
+	off = math.Mod(off, total)
+	if off < 0 {
+		off += total
+	}
+	n := len(pattern)
 	di := 0
-	rem := pattern[0]
-	off := style.DashOffset
+	rem := float64(pattern[0])
 	for off > 0 {
 		if off < rem {
 			rem -= off
 			off = 0
 		} else {
 			off -= rem
-			di = (di + 1) % len(pattern)
-			rem = pattern[di]
+			di = (di + 1) % n
+			rem = float64(pattern[di])
 		}
 	}
-	on := di%2 == 0
-
-	var runs []run
-	var cur []Point
-	for i := 1; i < len(pts); i++ {
-		a, b := pts[i-1], pts[i]
-		segLen := hypot(b.X-a.X, b.Y-a.Y)
-		if segLen == 0 {
-			continue
-		}
-		dir := Point{(b.X - a.X) / segLen, (b.Y - a.Y) / segLen}
-		pos := float32(0)
-		if on && len(cur) == 0 {
-			cur = []Point{a}
-		}
-		for pos < segLen {
-			step := fmin(rem, segLen-pos)
-			pos += step
-			rem -= step
-			p := Point{a.X + dir.X*pos, a.Y + dir.Y*pos}
-			if on {
-				cur = append(cur, p)
-			}
-			if rem <= 1e-6 {
-				if on {
-					runs = append(runs, run{pts: cur, closed: false})
-					cur = nil
-				}
-				di = (di + 1) % len(pattern)
-				rem = pattern[di]
-				on = !on
-				if on {
-					cur = []Point{p}
-				}
-			}
-		}
+	// Land on an entry that has length; the total is positive so this ends
+	for rem <= 0 {
+		di = (di + 1) % n
+		rem = float64(pattern[di])
 	}
-	if len(cur) >= 2 {
-		runs = append(runs, run{pts: cur, closed: false})
-	}
-	return runs
+	return di, rem
 }
 
 // strokeRun emits the outline pieces for one run of points
